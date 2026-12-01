@@ -10,6 +10,7 @@ Every chunk is a dict:
     {"id": "graph-nexus-features-pdf-export#3", "slug": ..., "title": ..., "section": ...,
      "breadcrumb": "PDF Export > Dependencies", "text": "PDF Export > Dependencies\n\nNone. ..."}
 """
+
 from __future__ import annotations
 
 import re
@@ -33,20 +34,55 @@ def fixed_chunks(page: dict, size: int = 1200, overlap: int = 200) -> list[dict]
 
 
 def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
-    """One chunk per section, text prefixed with its breadcrumb.
+    """One chunk per section, text prefixed with its breadcrumb."""
+    out: list[dict] = []
+    path: list[tuple[int, str]] = []
+    buf: list[str] = []
+    in_code = False
 
-    Rules:
-      * A heading line (`## Foo`) starts a new section. Lines inside ``` code fences are
-        never headings (code comments often start with '#').
-      * The breadcrumb is the page title followed by the *current* H2/H3/... path, e.g.
-        "Combos > Arrangements > Lens". The H1 is the page title, do not repeat it.
-      * Skip sections whose body (without the breadcrumb) is empty.
-      * If a section is longer than `max_chars`, split it on blank lines into pieces of at
-        most ~max_chars, each piece keeping the same breadcrumb.
-      * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
-    """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    def flush() -> None:
+        body = "\n".join(buf).strip()
+        buf.clear()
+        if not body:
+            return
+        crumb = " > ".join([page["title"]] + [t for _, t in path])
+        limit = max(100, max_chars - len(crumb) - 2)
+        if len(body) <= limit:
+            pieces = [body]
+        else:
+            pieces, cur = [], ""
+            for para in re.split(r"\n\n+", body):
+                if not cur:
+                    cur = para
+                elif len(cur) + 2 + len(para) <= limit:
+                    cur += "\n\n" + para
+                else:
+                    pieces.append(cur)
+                    cur = para
+            if cur:
+                pieces.append(cur)
+        for piece in pieces:
+            out.append(_chunk(page, len(out), crumb, f"{crumb}\n\n{piece}"))
+
+    for line in page["markdown"].splitlines():
+        if _FENCE.match(line.lstrip()):
+            in_code = not in_code
+            buf.append(line)
+            continue
+        if not in_code:
+            m = _HEADING.match(line)
+            if m:
+                flush()
+                level, heading_text = len(m.group(1)), m.group(2).strip()
+                if level == 1:
+                    path.clear()
+                else:
+                    path = [(lvl, t) for lvl, t in path if lvl < level]
+                    path.append((level, heading_text))
+                continue
+        buf.append(line)
+    flush()
+    return out
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
